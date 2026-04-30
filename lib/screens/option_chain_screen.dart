@@ -228,6 +228,31 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
     return result;
   }
 
+  Map<String, double?> _ohlc(Map<String, dynamic> feed) {
+    final ff = _marketFF(feed);
+    final marketOhlc = ff['marketOHLC'];
+    final ohlcList = marketOhlc is Map ? marketOhlc['ohlc'] : null;
+    Map? selected;
+
+    if (ohlcList is List && ohlcList.isNotEmpty) {
+      selected =
+          ohlcList.firstWhere(
+                (item) => item is Map && item['interval']?.toString() == 'I1',
+                orElse: () => ohlcList.first,
+              )
+              as Map?;
+    }
+
+    selected ??= ff['ohlc'] is Map ? ff['ohlc'] as Map : null;
+
+    return {
+      'open': _num(selected?['open']),
+      'high': _num(selected?['high']),
+      'low': _num(selected?['low']),
+      'close': _num(selected?['close']),
+    };
+  }
+
   double? _ltp(Map<String, dynamic> feed) {
     return _ltpc(feed)['ltp'];
   }
@@ -416,11 +441,13 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
           'ceLtp': null,
           'ceCp': null,
           'ceGreeks': <String, double?>{},
+          'ceOhlc': <String, double?>{},
           'peKey': null,
           'peSymbol': null,
           'peLtp': null,
           'peCp': null,
           'peGreeks': <String, double?>{},
+          'peOhlc': <String, double?>{},
         };
       });
 
@@ -431,6 +458,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
 
       final ltpc = _ltpc(feedMap);
       final greeks = _greeks(feedMap);
+      final ohlc = _ohlc(feedMap);
 
       if (type == 'CE') {
         row['ceKey'] = key.toString();
@@ -438,6 +466,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
         row['ceLtp'] = ltpc['ltp'];
         row['ceCp'] = ltpc['cp'];
         row['ceGreeks'] = greeks;
+        row['ceOhlc'] = ohlc;
       }
 
       if (type == 'PE') {
@@ -446,6 +475,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
         row['peLtp'] = ltpc['ltp'];
         row['peCp'] = ltpc['cp'];
         row['peGreeks'] = greeks;
+        row['peOhlc'] = ohlc;
       }
     });
 
@@ -644,6 +674,96 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
     );
   }
 
+  Map<String, dynamic> _latestRow(Map<String, dynamic> row) {
+    final strike = row['strike'] as double?;
+    if (strike == null) return row;
+
+    for (final liveRow in _chainRows()) {
+      if (liveRow['strike'] == strike) return liveRow;
+    }
+
+    return row;
+  }
+
+  void _showOptionSheet(Map<String, dynamic> row, String side) {
+    Timer? sheetTimer;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            sheetTimer ??= Timer.periodic(const Duration(milliseconds: 500), (
+              _,
+            ) {
+              if (context.mounted) setSheetState(() {});
+            });
+
+            final liveRow = _latestRow(row);
+            final strike = liveRow['strike'] as double;
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Colors.black26,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      '${_selectedChain ?? _selected} ${strike.toStringAsFixed(0)} $side',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.black87,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      _fmtExpiry(_selectedExpiry),
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Row(
+                      children: [
+                        _SheetTab(label: 'Stats', selected: true),
+                        _SheetTab(label: 'Depth'),
+                        _SheetTab(label: 'Orders'),
+                        _SheetTab(label: 'Positions'),
+                      ],
+                    ),
+                    const Divider(height: 22),
+                    _optionDetailCard(row: liveRow, side: side, compact: true),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() => sheetTimer?.cancel());
+  }
+
   void _showStrikeSheet(Map<String, dynamic> row) {
     final strike = row['strike'] as double;
 
@@ -719,6 +839,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
   Widget _optionDetailCard({
     required Map<String, dynamic> row,
     required String side,
+    bool compact = false,
   }) {
     final isCall = side == 'CE';
     final key = row[isCall ? 'ceKey' : 'peKey']?.toString();
@@ -727,6 +848,9 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
     final cp = row[isCall ? 'ceCp' : 'peCp'] as double?;
     final greeks = Map<String, double?>.from(
       row[isCall ? 'ceGreeks' : 'peGreeks'] as Map,
+    );
+    final ohlc = Map<String, double?>.from(
+      row[isCall ? 'ceOhlc' : 'peOhlc'] as Map? ?? {},
     );
     final change = _changePercent(ltp, cp);
     final color = isCall ? const Color(0xFFC84C4C) : const Color(0xFF168A5B);
@@ -764,6 +888,18 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
               ),
             ],
           ),
+          if (compact) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _detailMetric('Open', _fmt(ohlc['open']))),
+                Expanded(child: _detailMetric('High', _fmt(ohlc['high']))),
+                Expanded(child: _detailMetric('Low', _fmt(ohlc['low']))),
+                Expanded(child: _detailMetric('Prev. close', _fmt(cp))),
+              ],
+            ),
+            const Divider(height: 26),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [
@@ -810,7 +946,11 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
                 child: ElevatedButton(
                   onPressed: key == null
                       ? null
-                      : () => _openOptionChart(row, side, closeSheet: true),
+                      : () => _openOptionChart(
+                          _latestRow(row),
+                          side,
+                          closeSheet: true,
+                        ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF5E2CA5),
                     foregroundColor: Colors.white,
@@ -1359,7 +1499,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
             ceLtp,
             ceCp,
             const Color(0xFFC84C4C),
-            onTap: () => _showStrikeSheet(row),
+            onTap: () => _showOptionSheet(row, 'CE'),
           ),
         ],
       ),
@@ -1392,7 +1532,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
             peLtp,
             peCp,
             const Color(0xFF168A5B),
-            onTap: () => _showStrikeSheet(row),
+            onTap: () => _showOptionSheet(row, 'PE'),
           ),
           _cell(_fmtOiLakhs(peGreeks['oi'])),
           _cell('-'),
