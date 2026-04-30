@@ -25,6 +25,7 @@ class ChartScreen extends StatefulWidget {
 
 class _ChartScreenState extends State<ChartScreen> {
   Timer? _timer;
+  StreamSubscription<Map<String, dynamic>>? _liveSub;
   bool _loading = true;
   bool _showDrawingTools = false;
   String? _error;
@@ -38,14 +39,16 @@ class _ChartScreenState extends State<ChartScreen> {
     super.initState();
     _loadCandles();
     _timer = Timer.periodic(
-      const Duration(seconds: 1),
+      const Duration(seconds: 30),
       (_) => _loadCandles(silent: true),
     );
+    _startLiveFeed();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _liveSub?.cancel();
     super.dispose();
   }
 
@@ -82,6 +85,118 @@ class _ChartScreenState extends State<ChartScreen> {
         _error = e.toString();
       });
     }
+  }
+
+  void _startLiveFeed() {
+    _liveSub?.cancel();
+    _liveSub = OptionChainApi.watchOptionChain().listen(
+      _applyLiveFeed,
+      onError: (_) {},
+    );
+  }
+
+  void _applyLiveFeed(Map<String, dynamic> data) {
+    final feeds = data['feeds'];
+    if (feeds is! Map) return;
+
+    final feed = feeds[widget.instrumentKey];
+    if (feed is! Map) return;
+
+    final ltp = _liveLtp(Map<String, dynamic>.from(feed));
+    if (ltp == null || ltp <= 0) return;
+
+    final ts = _feedDateTime(data['currentTs']);
+    final bucket = _bucketTime(ts, _interval);
+    final time = bucket.toIso8601String();
+    final volume = _liveNumber(feed, 'vtt') ?? 0;
+    final oi = _liveNumber(feed, 'oi') ?? 0;
+
+    if (!mounted) return;
+
+    setState(() {
+      if (_candles.isEmpty || _candles.last['time']?.toString() != time) {
+        _candles = [
+          ..._candles,
+          {
+            'time': time,
+            'open': ltp,
+            'high': ltp,
+            'low': ltp,
+            'close': ltp,
+            'volume': volume,
+            'oi': oi,
+          },
+        ];
+      } else {
+        final last = Map<String, dynamic>.from(_candles.last);
+        final high = _num(last['high']) ?? ltp;
+        final low = _num(last['low']) ?? ltp;
+        last['high'] = math.max(high, ltp);
+        last['low'] = math.min(low, ltp);
+        last['close'] = ltp;
+        last['volume'] = math.max(_num(last['volume']) ?? 0, volume);
+        last['oi'] = oi == 0 ? last['oi'] : oi;
+        _candles = [..._candles.take(_candles.length - 1), last];
+      }
+
+      if (_candles.length > 1600) {
+        _candles = _candles.sublist(_candles.length - 1400);
+      }
+
+      _chartOffset = _chartOffset.clamp(0, _maxChartOffset);
+      _loading = false;
+      _error = null;
+    });
+  }
+
+  double? _liveLtp(Map<String, dynamic> feed) {
+    final fullFeed = feed['fullFeed'];
+    if (fullFeed is! Map) return _num(feed['ltp']);
+
+    final ff = fullFeed['marketFF'] ?? fullFeed['indexFF'];
+    if (ff is! Map) return null;
+
+    final ltpc = ff['ltpc'];
+    if (ltpc is Map) return _num(ltpc['ltp']);
+    return null;
+  }
+
+  double? _liveNumber(Map feed, String key) {
+    final fullFeed = feed['fullFeed'];
+    if (fullFeed is! Map) return null;
+
+    final ff = fullFeed['marketFF'] ?? fullFeed['indexFF'];
+    if (ff is! Map) return null;
+    return _num(ff[key]);
+  }
+
+  DateTime _feedDateTime(dynamic value) {
+    if (value is num) {
+      if (value > 100000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(value.toInt());
+      }
+      return DateTime.fromMillisecondsSinceEpoch((value * 1000).toInt());
+    }
+
+    final raw = value?.toString();
+    if (raw != null && raw.isNotEmpty) {
+      final numeric = int.tryParse(raw);
+      if (numeric != null) {
+        return numeric > 100000000000
+            ? DateTime.fromMillisecondsSinceEpoch(numeric)
+            : DateTime.fromMillisecondsSinceEpoch(numeric * 1000);
+      }
+
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return parsed.toLocal();
+    }
+
+    return DateTime.now();
+  }
+
+  DateTime _bucketTime(DateTime value, int interval) {
+    final minute = (value.minute ~/ interval) * interval;
+    return DateTime(value.year, value.month, value.day, value.hour, minute);
   }
 
   double? _num(dynamic value) {
