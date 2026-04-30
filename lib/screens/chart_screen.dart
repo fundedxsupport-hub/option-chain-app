@@ -29,7 +29,7 @@ class _ChartScreenState extends State<ChartScreen> {
   bool _loading = true;
   bool _showDrawingTools = false;
   String? _error;
-  int _interval = 5;
+  final int _interval = 5;
   int _chartOffset = 0;
   double _dragCarry = 0;
   List<Map<String, dynamic>> _candles = [];
@@ -210,14 +210,6 @@ class _ChartScreenState extends State<ChartScreen> {
     return value.toStringAsFixed(2);
   }
 
-  String _fmtVolume(double? value) {
-    if (value == null) return '-';
-    if (value >= 10000000) return '${(value / 10000000).toStringAsFixed(2)} Cr';
-    if (value >= 100000) return '${(value / 100000).toStringAsFixed(2)} L';
-    if (value >= 1000) return '${(value / 1000).toStringAsFixed(1)} K';
-    return value.toStringAsFixed(0);
-  }
-
   double? _change() {
     if (_candles.length < 2) return null;
     final last = _num(_candles.last['close']);
@@ -260,99 +252,6 @@ class _ChartScreenState extends State<ChartScreen> {
   Map<String, dynamic>? get _lastCandle {
     if (_candles.isEmpty) return null;
     return _candles.last;
-  }
-
-  Widget _intervalButton(int interval) {
-    final selected = _interval == interval;
-
-    return InkWell(
-      onTap: () {
-        setState(() {
-          _interval = interval;
-          _loading = true;
-        });
-        _loadCandles();
-      },
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: 34,
-        width: 48,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF5E2CA5) : const Color(0xFFF0F0F0),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          '${interval}m',
-          style: TextStyle(
-            color: selected ? Colors.white : Colors.black87,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _summaryStrip() {
-    final candle = _lastCandle;
-    final open = _num(candle?['open']);
-    final high = _num(candle?['high']);
-    final low = _num(candle?['low']);
-    final close = _num(candle?['close']);
-    final volume = _num(candle?['volume']);
-    final oi = _num(candle?['oi']);
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      decoration: const BoxDecoration(
-        color: Color(0xFFF7F7F7),
-        border: Border(bottom: BorderSide(color: Color(0xFFE4E4E4))),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(child: _metric('O', _fmt(open))),
-              Expanded(child: _metric('H', _fmt(high))),
-              Expanded(child: _metric('L', _fmt(low))),
-              Expanded(child: _metric('C', _fmt(close))),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(child: _metric('Vol', _fmtVolume(volume))),
-              Expanded(child: _metric('OI', _fmtVolume(oi))),
-              Expanded(child: _metric('Candles', _candles.length.toString())),
-            ],
-          ),
-          if (widget.stats.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            _statsGrid(),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _statsGrid() {
-    final entries = widget.stats.entries.take(6).toList();
-
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: entries.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisExtent: 42,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-      ),
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        return _metric(entry.key, entry.value);
-      },
-    );
   }
 
   Widget _tabs() {
@@ -645,33 +544,6 @@ class _ChartScreenState extends State<ChartScreen> {
     );
   }
 
-  Widget _metric(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            color: Colors.black54,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Colors.black87,
-            fontSize: 14,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final close = _num(_lastCandle?['close']);
@@ -741,23 +613,7 @@ class _ChartScreenState extends State<ChartScreen> {
         children: [
           _tabs(),
           _toolBar(),
-          if (!_isIndexChart) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              child: Row(
-                children: [
-                  _intervalButton(1),
-                  const SizedBox(width: 8),
-                  _intervalButton(3),
-                  const SizedBox(width: 8),
-                  _intervalButton(5),
-                  const SizedBox(width: 8),
-                  _intervalButton(15),
-                ],
-              ),
-            ),
-            _summaryStrip(),
-          ],
+
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -888,35 +744,6 @@ class CandleChartPainter extends CustomPainter {
     }
 
     final closes = visible.map((candle) => _num(candle['close'])).toList();
-    final maFast = _movingAverage(closes, 9);
-    final maSlow = _movingAverage(closes, 21);
-
-    void drawLineSeries(List<double?> values, Color color) {
-      final path = Path();
-      var started = false;
-      for (var i = 0; i < values.length; i++) {
-        final value = values[i];
-        if (value == null) continue;
-
-        final x = (i * candleSlot) + (candleSlot / 2);
-        final y = priceToY(value);
-        if (!started) {
-          path.moveTo(x, y);
-          started = true;
-        } else {
-          path.lineTo(x, y);
-        }
-      }
-
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..strokeWidth = 1.5
-          ..style = PaintingStyle.stroke,
-      );
-    }
-
     for (var i = 0; i < visible.length; i++) {
       final candle = visible[i];
       final open = _num(candle['open']);
@@ -964,9 +791,6 @@ class CandleChartPainter extends CustomPainter {
       );
     }
 
-    drawLineSeries(maFast, const Color(0xFFF2993A));
-    drawLineSeries(maSlow, const Color(0xFF58A766));
-
     final lastClose = closes.isEmpty ? null : closes.last;
     if (lastClose != null) {
       final y = priceToY(lastClose);
@@ -984,81 +808,11 @@ class CandleChartPainter extends CustomPainter {
         const Color(0xFFE84454),
       );
     }
-
-    final fastLast = maFast.whereType<double>().isEmpty
-        ? null
-        : maFast.whereType<double>().last;
-    final slowLast = maSlow.whereType<double>().isEmpty
-        ? null
-        : maSlow.whereType<double>().last;
-    if (fastLast != null) {
-      _drawPriceTag(
-        canvas,
-        Offset(chartWidth + 2, priceToY(fastLast) - 15),
-        fastLast.toStringAsFixed(2),
-        const Color(0xFFF2993A),
-      );
-    }
-    if (slowLast != null) {
-      _drawPriceTag(
-        canvas,
-        Offset(chartWidth + 2, priceToY(slowLast) + 4),
-        slowLast.toStringAsFixed(2),
-        const Color(0xFF2BAE78),
-      );
-    }
-
-    final indicatorTop = volumeTop + (volumeHeight * 0.48);
-    final indicatorMid = indicatorTop + (volumeHeight * 0.32);
-    canvas.drawLine(
-      Offset(0, indicatorMid),
-      Offset(chartWidth, indicatorMid),
-      gridPaint,
-    );
-
-    for (var i = 0; i < visible.length; i++) {
-      final fast = maFast[i];
-      final slow = maSlow[i];
-      if (fast == null || slow == null) continue;
-      final diff = fast - slow;
-      final barHeight =
-          (diff.abs().clamp(0.0, priceRange) as num).toDouble() /
-          priceRange *
-          130;
-      final x = (i * candleSlot) + (candleSlot / 2);
-      final paint = Paint()
-        ..color = diff >= 0
-            ? const Color(0xFF1FB394).withOpacity(0.65)
-            : const Color(0xFFFF5C64).withOpacity(0.35);
-      canvas.drawRect(
-        Rect.fromLTRB(
-          x - (bodyWidth / 2),
-          diff >= 0 ? indicatorMid - barHeight : indicatorMid,
-          x + (bodyWidth / 2),
-          diff >= 0 ? indicatorMid : indicatorMid + barHeight,
-        ),
-        paint,
-      );
-    }
-
     final borderPaint = Paint()
       ..color = const Color(0xFFCCCCCC)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     canvas.drawRect(Rect.fromLTWH(0, 0, chartWidth, chartHeight), borderPaint);
-  }
-
-  List<double?> _movingAverage(List<double> values, int period) {
-    final result = <double?>[];
-    var sum = 0.0;
-
-    for (var i = 0; i < values.length; i++) {
-      sum += values[i];
-      if (i >= period) sum -= values[i - period];
-      result.add(i >= period - 1 ? sum / period : null);
-    }
-
-    return result;
   }
 
   void _drawPriceTag(Canvas canvas, Offset offset, String text, Color color) {
